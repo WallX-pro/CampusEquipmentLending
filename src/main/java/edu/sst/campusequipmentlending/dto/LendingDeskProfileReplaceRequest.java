@@ -2,14 +2,21 @@ package edu.sst.campusequipmentlending.dto;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import java.util.Set;
+import java.util.List;
 
-/** PUT body: the full editable state, so every field is required. */
+/** PUT body: the full editable state, with the same rules as create. */
 public record LendingDeskProfileReplaceRequest(
-        @NotBlank @Size(max = 100) String deskName,
+        @NotBlank @Size(min = 2, max = 100) String deskName,
         @NotBlank @Email @Size(max = 254) String contactEmail,
-        @NotBlank @Size(max = 1000) String equipmentSummary,
-        @NotEmpty Set<@NotBlank @Size(max = 50) String> categories) {
+        @NotBlank @Size(min = 5, max = 1000) String equipmentSummary,
+        @NotNull @Size(max = 10) List<@NotNull @NotBlank @Size(max = 40) String> categories) {
+
+    public LendingDeskProfileReplaceRequest {
+        deskName = Text.strip(deskName);
+        contactEmail = Text.strip(contactEmail);
+        equipmentSummary = Text.strip(equipmentSummary);
+        categories = Text.strip(categories);
+    }
 }

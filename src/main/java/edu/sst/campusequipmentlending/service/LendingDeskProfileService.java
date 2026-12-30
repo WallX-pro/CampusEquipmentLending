@@ -1,10 +1,13 @@
 package edu.sst.campusequipmentlending.service;
 
 import edu.sst.campusequipmentlending.dto.LendingDeskProfileCreateRequest;
+import edu.sst.campusequipmentlending.dto.LendingDeskProfilePageResponse;
 import edu.sst.campusequipmentlending.dto.LendingDeskProfilePatchRequest;
 import edu.sst.campusequipmentlending.dto.LendingDeskProfileReplaceRequest;
 import edu.sst.campusequipmentlending.dto.LendingDeskProfileResponse;
 import edu.sst.campusequipmentlending.entity.LendingDeskProfile;
+import edu.sst.campusequipmentlending.exception.DuplicateLendingDeskProfileEmailException;
+import edu.sst.campusequipmentlending.exception.LendingDeskProfileNotFoundException;
 import edu.sst.campusequipmentlending.repository.LendingDeskProfileRepository;
 import java.util.List;
 import java.util.Locale;
@@ -12,10 +15,9 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpStatus;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Transactional
@@ -40,8 +42,8 @@ public class LendingDeskProfileService {
     }
 
     @Transactional(readOnly = true)
-    public List<LendingDeskProfileResponse> findAll() {
-        return repository.findAll().stream().map(this::toResponse).toList();
+    public LendingDeskProfilePageResponse findAll(int page, int size) {
+        return toPageResponse(ServiceChecks.fetchPage(page, size, repository::findAll));
     }
 
     @Transactional(readOnly = true)
@@ -64,41 +66,40 @@ public class LendingDeskProfileService {
     public LendingDeskProfileResponse patch(Long id, LendingDeskProfilePatchRequest request) {
         LendingDeskProfile profile = getProfile(id);
 
-        if (request.contactEmail() != null) {
-            String email = normalizeEmail(request.contactEmail());
+        if (request.getContactEmail() != null) {
+            String email = normalizeEmail(request.getContactEmail());
             requireEmailAvailable(email, id);
             profile.setEmail(email);
         }
-        if (request.deskName() != null) {
-            profile.setDeskName(request.deskName().trim());
+        if (request.getDeskName() != null) {
+            profile.setDeskName(request.getDeskName().trim());
         }
-        if (request.equipmentSummary() != null) {
-            profile.setEquipmentSummary(request.equipmentSummary().trim());
+        if (request.getEquipmentSummary() != null) {
+            profile.setEquipmentSummary(request.getEquipmentSummary().trim());
         }
-        if (request.categories() != null) {
-            profile.setCategories(trimAll(request.categories()));
+        if (request.getCategories() != null) {
+            profile.setCategories(trimAll(request.getCategories()));
         }
         return save(profile);
     }
 
     @Transactional(readOnly = true)
-    public List<LendingDeskProfileResponse> searchByTag(String tag) {
-        if (tag.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tag must not be blank");
-        }
-        return repository.findDistinctByTag(tag.trim()).stream().map(this::toResponse).toList();
+    public LendingDeskProfilePageResponse searchByTag(String tag, int page, int size) {
+        String wanted = ServiceChecks.requireTag(tag);
+        return toPageResponse(ServiceChecks.fetchPage(page, size,
+                pageable -> repository.findDistinctByTag(wanted, pageable)));
     }
 
     private LendingDeskProfile getProfile(Long id) {
-        return repository.findById(id).orElseThrow(
-                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Profile not found"));
+        ServiceChecks.requirePositive(id);
+        return repository.findById(id).orElseThrow(() -> new LendingDeskProfileNotFoundException(id));
     }
 
     private void requireEmailAvailable(String email, Long currentId) {
         repository.findByEmailIgnoreCase(email)
                 .filter(existing -> !existing.getId().equals(currentId))
                 .ifPresent(existing -> {
-                    throw emailConflict();
+                    throw new DuplicateLendingDeskProfileEmailException();
                 });
     }
 
@@ -107,19 +108,15 @@ public class LendingDeskProfileService {
         try {
             return toResponse(repository.saveAndFlush(profile));
         } catch (DataIntegrityViolationException ex) {
-            throw emailConflict();
+            throw new DuplicateLendingDeskProfileEmailException();
         }
-    }
-
-    private static ResponseStatusException emailConflict() {
-        return new ResponseStatusException(HttpStatus.CONFLICT, "Contact email is already in use");
     }
 
     private static String normalizeEmail(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
     }
 
-    private static Set<String> trimAll(Set<String> values) {
+    private static Set<String> trimAll(List<String> values) {
         return values.stream().map(String::trim).collect(Collectors.toSet());
     }
 
@@ -130,5 +127,17 @@ public class LendingDeskProfileService {
                 profile.getEmail(),
                 profile.getEquipmentSummary(),
                 new TreeSet<>(profile.getCategories()));
+    }
+
+    private LendingDeskProfilePageResponse toPageResponse(Page<LendingDeskProfile> result) {
+        boolean empty = result.getTotalElements() == 0;
+        return new LendingDeskProfilePageResponse(
+                result.getContent().stream().map(this::toResponse).toList(),
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements(),
+                result.getTotalPages(),
+                empty || result.getNumber() == 0,
+                empty || result.getNumber() >= result.getTotalPages() - 1);
     }
 }
